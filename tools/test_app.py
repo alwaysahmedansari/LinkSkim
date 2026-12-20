@@ -12,6 +12,8 @@ T = "{http://schemas.android.com/tools}"
 JAVA = pathlib.Path("app/src/main/java/com/linkskim/app")
 HARNESS = r'''
 import com.linkskim.app.Links;
+import com.linkskim.app.Diagnostics;
+import com.linkskim.app.Diagnostics.Stage;
 import com.linkskim.app.MediaChecks;
 import java.io.*;
 import java.nio.file.*;
@@ -45,6 +47,19 @@ public class LinkChecks {
         bad("https://media.example.org/video.html");
         bad("https://www.instagram.com/reel/AB/");
         check(Links.MAX_BYTES==262144000L);
+        String secret=" https://user:pass@media.example/x.mp4?token=SECRET Cookie: session=SECRET\nBearer SECRET";
+        String[][] cases={{"HTTP Error 429","RATE_LIMIT"},{"HTTP 403","DENIED"},{"HTTP 404","UNAVAILABLE"},{"Login required","RESTRICTED"},{"Requested format is not available","FORMAT"},{"Unable to extract data","EXTRACTOR"},{"timed out","TIMEOUT"},{"No space left","STORAGE"},{"unknown","UNKNOWN"}};
+        for(String[] c:cases){
+            Throwable cause=new IOException(c[0]+secret);
+            Diagnostics.record(reel.kind,Stage.REEL,new IOException(secret,cause));
+            check(Diagnostics.report().endsWith("Result: "+c[1]));
+            check(!Diagnostics.report().matches("(?s).*(SECRET|https|user:pass|Cookie|Bearer|ABcd_123).*"));
+        }
+        Diagnostics.record(direct.kind,Stage.DIRECT,new java.net.UnknownHostException(secret));
+        check(Diagnostics.report().endsWith("Result: DNS"));
+        check(Diagnostics.report().contains("2025.11.12"));
+        Diagnostics.record(direct.kind,Stage.SAVED,null);
+        check(Diagnostics.report().endsWith("Result: SAVED"));
         Path p=Path.of(args[0]);
         Files.write(p,new byte[]{0,0,0,16,102,116,121,112,105,115,111,109,0,0,0,0});
         MediaChecks.verifyMp4(p.toFile()); count++;
@@ -61,8 +76,8 @@ class Tests(unittest.TestCase):
         self.base=pathlib.Path(t.name); self.root=self.base/"app"
         self.assertEqual(generate(self.root),len(FILES))
     def test_generate(self):
-        self.assertEqual(len(FILES),16)
-        self.assertEqual(len(list(p for p in self.root.rglob("*") if p.is_file())),16)
+        self.assertEqual(len(FILES),17)
+        self.assertEqual(len(list(p for p in self.root.rglob("*") if p.is_file())),17)
         for name,data in FILES.items(): self.assertEqual((self.root/name).read_text(),data)
     def test_repeat(self):
         other=self.base/"other"; generate(other)
@@ -100,7 +115,7 @@ class Tests(unittest.TestCase):
         harness=self.base/"LinkChecks.java"; harness.write_text(HARNESS)
         classes=self.base/"classes"; classes.mkdir()
         compiler=["javac"] if shutil.which("javac") else ["java","-m","jdk.compiler/com.sun.tools.javac.Main"]
-        subprocess.run(compiler+["-d",str(classes),str(self.root/JAVA/"Links.java"),str(self.root/JAVA/"MediaChecks.java"),str(harness)],check=True)
+        subprocess.run(compiler+["-d",str(classes),str(self.root/JAVA/"Links.java"),str(self.root/JAVA/"MediaChecks.java"),str(self.root/JAVA/"Diagnostics.java"),str(harness)],check=True)
         subprocess.run(["java","-cp",str(classes),"LinkChecks",str(self.base/"sample.mp4")],check=True)
     def test_license(self):
         self.assertIn("GNU GENERAL PUBLIC LICENSE",(self.root/"LICENSE").read_text())
